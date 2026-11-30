@@ -14,7 +14,7 @@
 
 load("@com_google_protobuf//bazel:java_proto_library.bzl", "java_proto_library")
 load("@rules_java//java:defs.bzl", "java_binary")
-load("@wfa_rules_kotlin_jvm//kotlin:defs.bzl", "kt_jvm_library")
+load("@wfa_rules_kotlin_jvm//kotlin:defs.bzl", "kt_jvm_library", "kt_jvm_test")
 
 java_proto_library(
     name = "event_annotations_java_proto",
@@ -40,4 +40,17 @@ java_binary(
     name = "CompareEventTemplates",
     main_class = "org.halo_cmm.tools.CompareEventTemplates",
     runtime_deps = [":compare_event_templates"],
+)
+
+kt_jvm_test(
+    name = "CompareEventTemplatesTest",
+    size = "small",
+    srcs = ["CompareEventTemplatesTest.kt"],
+    associates = [":compare_event_templates"],
+    test_class = "org.halo_cmm.tools.CompareEventTemplatesTest",
+    deps = [
+        ":event_annotations_java_proto",
+        "//imports/java/org/junit",
+        "@com_google_protobuf//:protobuf_java",
+    ],
 )

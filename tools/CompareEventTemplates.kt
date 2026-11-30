@@ -31,6 +31,8 @@ import org.wfanet.measurement.api.v2alpha.MediaTypeProto
 
 /** Compares the reporting and population fields exposed by supported event template versions. */
 object CompareEventTemplates {
+  internal data class Result(val candidateVersion: Int, val issues: List<String>)
+
   private data class FieldContract(
     val fieldNumbers: List<Int>,
     val type: String,
@@ -57,32 +59,50 @@ object CompareEventTemplates {
       "Usage: CompareEventTemplates EVENT_TYPE BASELINE.pb CANDIDATE.pb [SKIP_VERSION ...]"
     }
     val eventType = args[0]
-    val baseline = readTemplate(eventType, Path.of(args[1]))
-    val candidate = readTemplate(eventType, Path.of(args[2]))
+    val result =
+      compare(
+        eventType,
+        Path.of(args[1]),
+        Path.of(args[2]),
+        args.drop(3).map(String::toInt).toSet(),
+      )
+    if (result.issues.isNotEmpty()) {
+      result.issues.forEach { System.err.println(it) }
+      exitProcess(1)
+    }
+    println("$eventType v${result.candidateVersion}: compatible with supported baseline versions")
+  }
+
+  internal fun compare(
+    eventType: String,
+    baselinePath: Path,
+    candidatePath: Path,
+    skippedVersions: Set<Int> = emptySet(),
+  ): Result {
+    val baseline = readTemplate(eventType, baselinePath)
+    val candidate = readTemplate(eventType, candidatePath)
     require(candidate.currentVersion >= baseline.currentVersion) {
       "$eventType current_version decreased from ${baseline.currentVersion} to ${candidate.currentVersion}"
     }
 
-    val skipped = args.drop(3).map(String::toInt).toSet()
-    var compatible = true
-    for (version in 1..baseline.currentVersion) {
-      if (version in skipped) continue
-      val before = baseline.atVersion(version)
-      val after = candidate.atVersion(version)
-      for (path in (before.keys + after.keys).sorted()) {
-        if (before[path] == after[path]) continue
-        val change =
-          when (path) {
-            !in before -> "added"
-            !in after -> "removed"
-            else -> "changed"
-          }
-        System.err.println("$eventType v$version: field $path was $change")
-        compatible = false
+    val issues = buildList {
+      for (version in 1..baseline.currentVersion) {
+        if (version in skippedVersions) continue
+        val before = baseline.atVersion(version)
+        val after = candidate.atVersion(version)
+        for (path in (before.keys + after.keys).sorted()) {
+          if (before[path] == after[path]) continue
+          val change =
+            when (path) {
+              !in before -> "added"
+              !in after -> "removed"
+              else -> "changed"
+            }
+          add("$eventType v$version: field $path was $change")
+        }
       }
     }
-    if (!compatible) exitProcess(1)
-    println("$eventType v${candidate.currentVersion}: compatible with supported baseline versions")
+    return Result(candidate.currentVersion, issues)
   }
 
   private fun readTemplate(eventType: String, path: Path): EventTemplate {
