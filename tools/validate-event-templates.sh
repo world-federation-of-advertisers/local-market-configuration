@@ -40,7 +40,7 @@ validate_market() {
   download "$downloads/local-market-configuration/releases/download/$baseline_release/$asset" \
     "$baseline" "$sha256"
   java -jar "$validator" --event-proto="$event_type" --descriptor-set="$candidate"
-  java -cp "$validator" tools/CompareEventTemplates.java "$event_type" "$baseline" "$candidate" "$@"
+  bazel-bin/tools/CompareEventTemplates "$event_type" "$baseline" "$candidate" "$@"
 }
 
 # Aquila v4 is unused; v6 reissues its geo, parental status, and device dimensions.
