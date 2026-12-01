@@ -17,6 +17,7 @@
 package org.halo_cmm.tools
 
 import com.google.protobuf.DescriptorProtos
+import com.google.protobuf.DescriptorProtos.FieldDescriptorProto
 import com.google.protobuf.DescriptorProtos.FileDescriptorSet
 import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.Descriptors.FileDescriptor
@@ -34,11 +35,16 @@ object CompareEventTemplates {
   internal data class Result(val candidateVersion: Int, val issues: List<String>)
 
   private data class FieldContract(
-    val fieldNumbers: List<Int>,
-    val type: String,
+    val path: List<PathElement>,
     val annotation: EventFieldDescriptor,
     val mediaType: Int,
     val enumValues: Map<String, Int>,
+  )
+
+  private data class PathElement(
+    val descriptor: FieldDescriptorProto,
+    val hasPresence: Boolean,
+    val oneof: String?,
   )
 
   private data class VersionedField(val added: Int, val removed: Int, val contract: FieldContract) {
@@ -55,17 +61,9 @@ object CompareEventTemplates {
 
   @JvmStatic
   fun main(args: Array<String>) {
-    require(args.size >= 3) {
-      "Usage: CompareEventTemplates EVENT_TYPE BASELINE.pb CANDIDATE.pb [SKIP_VERSION ...]"
-    }
+    require(args.size == 3) { "Usage: CompareEventTemplates EVENT_TYPE BASELINE.pb CANDIDATE.pb" }
     val eventType = args[0]
-    val result =
-      compare(
-        eventType,
-        Path.of(args[1]),
-        Path.of(args[2]),
-        args.drop(3).map(String::toInt).toSet(),
-      )
+    val result = compare(eventType, Path.of(args[1]), Path.of(args[2]))
     if (result.issues.isNotEmpty()) {
       result.issues.forEach { System.err.println(it) }
       exitProcess(1)
@@ -73,12 +71,7 @@ object CompareEventTemplates {
     println("$eventType v${result.candidateVersion}: compatible with supported baseline versions")
   }
 
-  internal fun compare(
-    eventType: String,
-    baselinePath: Path,
-    candidatePath: Path,
-    skippedVersions: Set<Int> = emptySet(),
-  ): Result {
+  internal fun compare(eventType: String, baselinePath: Path, candidatePath: Path): Result {
     val baseline = readTemplate(eventType, baselinePath)
     val candidate = readTemplate(eventType, candidatePath)
     require(candidate.currentVersion >= baseline.currentVersion) {
@@ -87,7 +80,6 @@ object CompareEventTemplates {
 
     val issues = buildList {
       for (version in 1..baseline.currentVersion) {
-        if (version in skippedVersions) continue
         val before = baseline.atVersion(version)
         val after = candidate.atVersion(version)
         for (path in (before.keys + after.keys).sorted()) {
@@ -121,25 +113,27 @@ object CompareEventTemplates {
     require(currentVersion >= 1) { "$path: $eventType must have a positive current_version" }
 
     val fields = buildMap {
+      fun addField(path: List<FieldDescriptor>, mediaType: Int) {
+        val name = path.joinToString(".") { it.name }
+        val contract = fieldContract(path, mediaType, currentVersion, "$eventType.$name")
+        if (contract != null) put(name, contract)
+      }
+
       for (template in event.fields) {
         val message = template.messageType
         val mediaType =
           message.options.getExtension(EventAnnotationsProto.eventTemplate).mediaTypeValue
         for (field in message.fields) {
-          val fieldPath = "${template.name}.${field.name}"
-          val numbers = listOf(template.number, field.number)
           if (
             field.type == FieldDescriptor.Type.MESSAGE &&
               field.containingOneof != null &&
               field.messageType.fields.any(::isAnnotated)
           ) {
             for (child in field.messageType.fields) {
-              val contract = fieldContract(child, mediaType, numbers + child.number) ?: continue
-              put("$fieldPath.${child.name}", contract)
+              addField(listOf(template, field, child), mediaType)
             }
           } else {
-            val contract = fieldContract(field, mediaType, numbers) ?: continue
-            put(fieldPath, contract)
+            addField(listOf(template, field), mediaType)
           }
         }
       }
@@ -171,12 +165,26 @@ object CompareEventTemplates {
     field.options.hasExtension(EventAnnotationsProto.templateField)
 
   private fun fieldContract(
-    field: FieldDescriptor,
+    path: List<FieldDescriptor>,
     mediaType: Int,
-    fieldNumbers: List<Int>,
+    currentVersion: Int,
+    fieldName: String,
   ): VersionedField? {
+    val field = path.last()
     if (!isAnnotated(field)) return null
     val annotation = field.options.getExtension(EventAnnotationsProto.templateField)
+    val added = annotation.versionAdded
+    val removed = annotation.versionRemoved
+    // Zero denotes the original version for `version_added` and no retirement for
+    // `version_removed`.
+    require(added in 0..currentVersion) {
+      "$fieldName version_added $added must be between 0 and current_version $currentVersion"
+    }
+    require(removed == 0 || (removed > added && removed <= currentVersion)) {
+      "$fieldName version_removed $removed must be greater than version_added $added " +
+        "and at most current_version $currentVersion"
+    }
+
     val features = annotation.reportingFeaturesValueList.toSortedSet()
     if (!annotation.populationAttribute && features.isEmpty()) return null
 
@@ -191,9 +199,6 @@ object CompareEventTemplates {
         .clearReportingFeatures()
         .addAllReportingFeaturesValue(features)
         .build()
-    val type =
-      if (field.type == FieldDescriptor.Type.MESSAGE) field.messageType.fullName
-      else field.type.name
     val enumValues =
       if (field.type == FieldDescriptor.Type.ENUM) {
         field.enumType.values.associate { it.name to it.number }
@@ -203,12 +208,18 @@ object CompareEventTemplates {
     val iqf = EventFieldDescriptor.ReportingFeature.IMPRESSION_QUALIFICATION_VALUE
     val contract =
       FieldContract(
-        fieldNumbers,
-        type,
+        path.map(::fieldShape),
         contractAnnotation,
         if (iqf in features) mediaType else 0,
         enumValues,
       )
-    return VersionedField(annotation.versionAdded, annotation.versionRemoved, contract)
+    return VersionedField(added, removed, contract)
   }
+
+  private fun fieldShape(field: FieldDescriptor): PathElement =
+    PathElement(
+      field.toProto().toBuilder().clearOptions().clearOneofIndex().build(),
+      field.hasPresence(),
+      field.realContainingOneof?.name,
+    )
 }

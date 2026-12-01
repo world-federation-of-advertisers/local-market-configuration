@@ -24,6 +24,7 @@ import com.google.protobuf.DescriptorProtos.FieldOptions
 import com.google.protobuf.DescriptorProtos.FileDescriptorProto
 import com.google.protobuf.DescriptorProtos.FileDescriptorSet
 import com.google.protobuf.DescriptorProtos.MessageOptions
+import com.google.protobuf.DescriptorProtos.OneofDescriptorProto
 import java.nio.file.Path
 import kotlin.io.path.outputStream
 import org.junit.Assert.assertEquals
@@ -71,7 +72,7 @@ class CompareEventTemplatesTest {
   }
 
   @Test
-  fun `renumbering an enum breaks supported versions even with the v4 exemption`() {
+  fun `renumbering an enum breaks every version exposing it`() {
     val baseline = descriptor(currentVersion = 4)
     val candidate = descriptor(currentVersion = 6, ageNumber = 2)
 
@@ -79,14 +80,14 @@ class CompareEventTemplatesTest {
       listOf(
         "$EVENT_TYPE v2: field common.age_group was changed",
         "$EVENT_TYPE v3: field common.age_group was changed",
+        "$EVENT_TYPE v4: field common.age_group was changed",
       ),
-      CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate, skippedVersions = setOf(4))
-        .issues,
+      CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate).issues,
     )
   }
 
   @Test
-  fun `moving a field from v4 to v6 passes only with the v4 exemption`() {
+  fun `moving a published v4 field to v6 fails`() {
     val baseline = descriptor(currentVersion = 4, parentalStatusAdded = 4)
     val candidate = descriptor(currentVersion = 6, parentalStatusAdded = 6)
 
@@ -94,11 +95,79 @@ class CompareEventTemplatesTest {
       listOf("$EVENT_TYPE v4: field common.parental_status was removed"),
       CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate).issues,
     )
-    assertTrue(
-      CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate, skippedVersions = setOf(4))
-        .issues
-        .isEmpty()
+  }
+
+  @Test
+  fun `renaming the enclosing message changes its protected field paths`() {
+    val baseline = descriptor(currentVersion = 2)
+    val candidate = descriptor(currentVersion = 2, commonType = "CommonV2")
+
+    assertEquals(
+      listOf("$EVENT_TYPE v2: field common.age_group was changed"),
+      CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate).issues,
     )
+  }
+
+  @Test
+  fun `moving the population fields into a oneof changes their compatibility`() {
+    val baseline = descriptor(currentVersion = 2, parentalStatusAdded = 2)
+    val candidate = descriptor(currentVersion = 2, parentalStatusAdded = 2, sharedOneof = true)
+
+    assertEquals(
+      listOf(
+        "$EVENT_TYPE v2: field common.age_group was changed",
+        "$EVENT_TYPE v2: field common.parental_status was changed",
+      ),
+      CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate).issues,
+    )
+  }
+
+  @Test
+  fun `a new field cannot be introduced beyond the current version`() {
+    val baseline = descriptor(currentVersion = 4)
+    val candidate = descriptor(currentVersion = 6, parentalStatusAdded = 7)
+
+    val exception =
+      assertThrows(IllegalArgumentException::class.java) {
+        CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+      }
+    assertEquals(
+      "$EVENT_TYPE.common.parental_status version_added 7 must be between 0 and current_version 6",
+      exception.message,
+    )
+  }
+
+  @Test
+  fun `negative added versions are invalid`() {
+    val baseline = descriptor(currentVersion = 4)
+    val candidate = descriptor(currentVersion = 6, parentalStatusAdded = -1)
+
+    val exception =
+      assertThrows(IllegalArgumentException::class.java) {
+        CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+      }
+    assertEquals(
+      "$EVENT_TYPE.common.parental_status version_added -1 must be between 0 and current_version 6",
+      exception.message,
+    )
+  }
+
+  @Test
+  fun `retirement must be after introduction and no later than the current version`() {
+    val baseline = descriptor(currentVersion = 4)
+
+    for (removed in listOf(-1, 1, 2, 7)) {
+      val candidate = descriptor(currentVersion = 6, ageRemoved = removed)
+      val exception =
+        assertThrows(IllegalArgumentException::class.java) {
+          CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+        }
+      assertEquals(
+        "$EVENT_TYPE.common.age_group version_removed $removed must be greater than " +
+          "version_added 2 and at most current_version 6",
+        exception.message,
+      )
+    }
   }
 
   @Test
@@ -118,10 +187,21 @@ class CompareEventTemplatesTest {
     ageRemoved: Int = 0,
     ageNumber: Int = 1,
     parentalStatusAdded: Int? = null,
+    commonType: String = "Common",
+    sharedOneof: Boolean = false,
   ): Path {
+    val ageGroup =
+      EnumDescriptorProto.newBuilder()
+        .setName("AgeGroup")
+        .addValue(
+          EnumValueDescriptorProto.newBuilder().setName("AGE_GROUP_UNSPECIFIED").setNumber(0)
+        )
+        .addValue(
+          EnumValueDescriptorProto.newBuilder().setName("YEARS_18_PLUS").setNumber(ageNumber)
+        )
     val common =
       DescriptorProto.newBuilder().apply {
-        name = "Common"
+        name = commonType
         setOptions(
           MessageOptions.newBuilder()
             .setExtension(
@@ -129,23 +209,15 @@ class CompareEventTemplatesTest {
               EventTemplateDescriptor.newBuilder().setName("common").build(),
             )
         )
-        addEnumType(
-          EnumDescriptorProto.newBuilder()
-            .setName("AgeGroup")
-            .addValue(
-              EnumValueDescriptorProto.newBuilder().setName("AGE_GROUP_UNSPECIFIED").setNumber(0)
-            )
-            .addValue(
-              EnumValueDescriptorProto.newBuilder().setName("YEARS_18_PLUS").setNumber(ageNumber)
-            )
-        )
+        if (sharedOneof) addOneofDecl(OneofDescriptorProto.newBuilder().setName("demographics"))
         addField(
           FieldDescriptorProto.newBuilder()
             .setName("age_group")
             .setNumber(1)
             .setType(FieldDescriptorProto.Type.TYPE_ENUM)
-            .setTypeName(".test.Common.AgeGroup")
+            .setTypeName(".test.AgeGroup")
             .setOptions(populationFieldOptions(2, ageRemoved))
+            .apply { if (sharedOneof) oneofIndex = 0 }
         )
         if (parentalStatusAdded != null) {
           addField(
@@ -154,6 +226,7 @@ class CompareEventTemplatesTest {
               .setNumber(2)
               .setType(FieldDescriptorProto.Type.TYPE_BOOL)
               .setOptions(populationFieldOptions(parentalStatusAdded))
+              .apply { if (sharedOneof) oneofIndex = 0 }
           )
         }
       }
@@ -172,7 +245,7 @@ class CompareEventTemplatesTest {
             .setName("common")
             .setNumber(1)
             .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
-            .setTypeName(".test.Common")
+            .setTypeName(".test.$commonType")
         )
       }
     val descriptorSet =
@@ -185,6 +258,7 @@ class CompareEventTemplatesTest {
             .addDependency(EventAnnotationsProto.getDescriptor().name)
             .addMessageType(event)
             .addMessageType(common)
+            .addEnumType(ageGroup)
         )
         .build()
     return temporaryFolder.newFile().toPath().also { path ->

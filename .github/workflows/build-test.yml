@@ -55,6 +55,8 @@ jobs:
           java-version: '17'
 
       - name: Validate event templates
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tools/validate-event-templates.sh
 
       - name: Test

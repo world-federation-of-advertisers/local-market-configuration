@@ -55,7 +55,10 @@ jobs:
           java-version: '17'
 
       - name: Validate event templates
-        run: bash tools/validate-event-templates.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: bash tools/validate-event-templates.sh "$RELEASE_TAG"
 
       - name: Attach artifacts to release
         env:
