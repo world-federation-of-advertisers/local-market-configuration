@@ -19,5 +19,9 @@ changing existing field paths, types, or enum values.
 
 To run the checks locally, build the descriptors with `bazel build //...`,
 then run `bash tools/validate-event-templates.sh` with JDK 17 or newer, `jq`,
-and an authenticated GitHub CLI. The check verifies the published SHA-256
-digests of both baseline descriptors.
+and an authenticated GitHub CLI. The check requires the latest eligible
+release to match the tag in
+[`tools/event-template-baseline.json`](tools/event-template-baseline.json)
+and verifies the downloaded descriptors against the SHA-256 checksums in that
+file. After both descriptors are attached to a new release, update the tag and
+both checksums in a pull request.

@@ -38,7 +38,10 @@ bazel_dep(
 
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven", dev_dependency = True)
 maven.install(
+    name = "maven_test",
     artifacts = ["junit:junit:4.13.2"],
+    fail_if_repin_required = True,
+    lock_file = "//:maven_test_install.json",
     repositories = ["https://repo.maven.apache.org/maven2"],
 )
-use_repo(maven, "maven")
+use_repo(maven, "maven_test")

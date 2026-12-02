@@ -1,0 +1,7 @@
+{
+  "tag": "v0.4.0",
+  "sha256": {
+    "aquila_us_event_descriptor_set.pb": "64dae00361ff159098f7b96d17481d8d1383fcd56e5ddd8e5edb353a85bc342e",
+    "origin_uk_event_descriptor_set.pb": "3e894f9a0e02b21d3babf080a757f249745677fa4161730c3e6854dfad54dd01"
+  }
+}

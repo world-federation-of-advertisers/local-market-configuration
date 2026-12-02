@@ -15,6 +15,6 @@
 alias(
     name = "junit",
     testonly = True,
-    actual = "@maven//:junit_junit",
+    actual = "@maven_test//:junit_junit",
     visibility = ["//src/test/kotlin/org/halo_cmm/tools:__pkg__"],
 )
