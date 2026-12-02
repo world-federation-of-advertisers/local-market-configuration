@@ -7,3 +7,21 @@ Local market configuration for
 
 See
 [Dev Standards](https://github.com/world-federation-of-advertisers/cross-media-measurement/blob/main/docs/dev-standards.md)
+
+### Event template changes
+
+Pull request and release checks validate the built Aquila and Origin event
+descriptors and compare them with the latest stable published release containing
+both descriptor assets. The release workflow compares against a prior release.
+Existing reporting and population fields must keep their behavior across every
+version in the baseline. Add or retire fields in a newer version rather than
+changing existing field paths, types, or enum values.
+
+To run the checks locally, build the descriptors with `bazel build //...`,
+then run `bash tools/validate-event-templates.sh` with JDK 17 or newer, `jq`,
+and an authenticated GitHub CLI. The check requires the latest eligible
+release to match the tag in
+[`tools/event-template-baseline.json`](tools/event-template-baseline.json)
+and verifies the downloaded descriptors against the SHA-256 checksums in that
+file. After both descriptors are attached to a new release, update the tag and
+both checksums in a pull request.
