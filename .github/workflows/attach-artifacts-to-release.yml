@@ -41,18 +41,11 @@ jobs:
           common --config=ci
           EOF
 
-      - name: Build descriptor sets and compatibility checker
+      - name: Build descriptor sets
         run: >
           bazel build
           //aquila/us/eventtemplate/v1:event_descriptor_set
           //origin/uk/eventtemplate/v1:event_descriptor_set
-          //src/main/kotlin/org/halo_cmm/tools:CompareEventTemplates
-
-      - name: Validate event templates
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: bash tools/validate-event-templates.sh "$RELEASE_TAG"
 
       - name: Attach artifacts to release
         env:

@@ -10,11 +10,9 @@ See
 
 ### Event template changes
 
-Pull request CI validates the descriptors from GitHub's proposed merge into
-`main`. The release workflow validates the tagged revision before attaching
-its descriptors. Both compare against the latest eligible stable release
-containing both descriptor assets, excluding the candidate release itself.
-Unreleased fields on `main` are not a compatibility baseline. The checker also
+The `Build and test` workflow validates the descriptors from GitHub's proposed
+merge into `main` and runs again on pushes to `main`. It compares them against
+the latest stable release containing both descriptor assets. The checker also
 validates field types, annotations, and version ranges.
 
 The compatibility check covers fields marked `population_attribute: true`.
@@ -31,3 +29,11 @@ release to match the tag in
 and verifies the downloaded descriptors against the SHA-256 checksums in that
 file. After both descriptors are attached to a new release, update the tag and
 both checksums in a pull request.
+
+### Publishing a release
+
+Before publishing, check that `Build and test` passed on the exact `main` commit
+being tagged. In the `Validate event templates` step, confirm that the baseline
+shown is still the latest stable release with both descriptors. If the baseline
+has advanced, update the pin and release a commit that passed against the newer
+baseline. After publication, the release workflow attaches the descriptor assets.

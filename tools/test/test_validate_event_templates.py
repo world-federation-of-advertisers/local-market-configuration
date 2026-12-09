@@ -105,13 +105,10 @@ class ValidateEventTemplatesTest(unittest.TestCase):
             "assets": assets,
         }
 
-    def run_validation(self, *pages, release_tag=None):
+    def run_validation(self, *pages):
         self.releases_file.write_text(json.dumps(pages), encoding="utf-8")
-        command = ["bash", str(self.script)]
-        if release_tag:
-            command.append(release_tag)
         return subprocess.run(
-            command,
+            ["bash", str(self.script)],
             env=self.env,
             capture_output=True,
             text=True,
@@ -122,27 +119,24 @@ class ValidateEventTemplatesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"Comparing with published baseline {BASELINE_TAG}", result.stdout)
 
-    def test_pr_and_first_publish_select_same_latest_complete_stable_release(self):
+    def test_selects_latest_complete_stable_release(self):
         previous = self.release("v0.3.2", 2)
         preview = self.release("v0.4.1-rc1", 4, prerelease=True)
         incomplete = self.release("v0.4.1", 5, markets=MARKETS[:1])
-        candidate = self.release(CANDIDATE_TAG, 6, markets=())
-        first_page = [incomplete, preview]
-        second_page = [self.baseline, previous]
 
-        self.assert_baseline_selected(self.run_validation(first_page, second_page))
         self.assert_baseline_selected(
-            self.run_validation([candidate, *first_page], second_page, release_tag=CANDIDATE_TAG),
+            self.run_validation([incomplete, preview], [self.baseline, previous]),
         )
 
-    def test_release_rerun_skips_its_own_assets_and_newer_releases(self):
-        candidate = self.release(CANDIDATE_TAG, 6)
-        newer = self.release("v0.6.0", 7)
-        self.assert_baseline_selected(
-            self.run_validation([newer, candidate, self.baseline], release_tag=CANDIDATE_TAG),
-        )
+    def test_fails_if_no_stable_release_has_both_descriptor_assets(self):
+        incomplete = self.release("v0.4.1", 5, markets=MARKETS[:1])
+        preview = self.release("v0.4.2-rc1", 6, prerelease=True)
 
-    def test_pr_fails_when_a_new_stable_release_supersedes_the_pin(self):
+        result = self.run_validation([incomplete, preview])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No stable release contains both descriptor assets", result.stderr)
+
+    def test_fails_when_a_new_stable_release_supersedes_the_pin(self):
         newer = self.release(CANDIDATE_TAG, 6)
         result = self.run_validation([newer, self.baseline])
         self.assertNotEqual(result.returncode, 0)
@@ -159,13 +153,11 @@ class ValidateEventTemplatesTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("computed checksum did NOT match", result.stderr)
 
-    def test_checker_failure_fails_pr_and_release_validation(self):
+    def test_checker_failure_fails_validation(self):
         self.stub_checker("false")
-        pending = self.release(CANDIDATE_TAG, 6, markets=())
-        for tag in (None, CANDIDATE_TAG):
-            with self.subTest(release_tag=tag):
-                result = self.run_validation([pending, self.baseline], release_tag=tag)
-                self.assertEqual(result.returncode, 1, result.stderr)
+
+        result = self.run_validation([self.baseline])
+        self.assertEqual(result.returncode, 1, result.stderr)
 
 
 if __name__ == "__main__":

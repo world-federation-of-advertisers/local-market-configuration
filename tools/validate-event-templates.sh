@@ -16,7 +16,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-readonly release_tag="${1:-}"
 readonly baseline_lock=tools/event-template-baseline.json
 readonly aquila_asset=aquila_us_event_descriptor_set.pb
 readonly origin_asset=origin_uk_event_descriptor_set.pb
@@ -30,22 +29,14 @@ download() {
   printf '%s  %s\n' "$sha256" "$file" | shasum -a 256 -c -
 }
 
-# At release time, select a baseline older than the release receiving these assets.
-# In particular, a rerun must not compare an artifact with itself.
 baseline="$(
   gh api --paginate --slurp 'repos/world-federation-of-advertisers/local-market-configuration/releases?per_page=100' |
-    jq -ce --arg tag "$release_tag" --arg aquila "$aquila_asset" --arg origin "$origin_asset" '
-      (add // []) as $releases |
-      (if $tag == "" then null else
-        (first($releases[] | select(.tag_name == $tag and .published_at != null))
-          // error("Could not find the published candidate release: " + $tag))
-      end) as $candidate |
-      [ $releases[] |
+    jq -ce --arg aquila "$aquila_asset" --arg origin "$origin_asset" '
+      [ (add // [])[] |
         select(.published_at != null and (.draft or .prerelease | not)) |
-        select($candidate == null or [.published_at, .id] < [$candidate.published_at, $candidate.id]) |
         select(any(.assets[]; .name == $aquila and .state == "uploaded")) |
         select(any(.assets[]; .name == $origin and .state == "uploaded"))
-      ] | max_by([.published_at, .id]) // error("No prior stable release contains both descriptors")
+      ] | max_by([.published_at, .id]) // error("No stable release contains both descriptor assets")
     '
 )"
 readonly baseline
