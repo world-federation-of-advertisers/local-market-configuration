@@ -31,12 +31,8 @@ jobs:
     name: Build and test
     runs-on: ubuntu-22.04
     steps:
-      # For pull_request events, the default checkout builds the PR merged into main.
       - name: Check out revision
         uses: actions/checkout@v4
-
-      - name: Test release baseline selection
-        run: python3 tools/test_validate_event_templates.py -v
 
       - name: Write ~/.bazelrc
         run: |
@@ -52,11 +48,6 @@ jobs:
         run: |
           bazel build //...
 
-      - name: Validate event templates
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash tools/validate-event-templates.sh
-
       - name: Test
         id: run-tests
         run: |
@@ -65,3 +56,11 @@ jobs:
       - name: Upload Bazel testlogs
         if: failure() && steps.run-tests.outcome == 'failure'
         uses: world-federation-of-advertisers/actions/bazel-upload-testlogs@v2
+
+      - name: Test release baseline selection
+        run: python3 tools/test/test_validate_event_templates.py -v
+
+      - name: Validate event templates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/validate-event-templates.sh

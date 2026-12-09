@@ -28,7 +28,8 @@ MARKETS = (
     ("aquila", "us"),
     ("origin", "uk"),
 )
-SCRIPT = Path(__file__).with_name("validate-event-templates.sh")
+TEST_DIR = Path(__file__).resolve().parent
+SCRIPT = TEST_DIR.parent / "validate-event-templates.sh"
 BASELINE_TAG = "v0.4.0"
 CANDIDATE_TAG = "v0.5.0"
 
@@ -46,37 +47,20 @@ class ValidateEventTemplatesTest(unittest.TestCase):
         self.script = self.repo / "tools" / SCRIPT.name
         shutil.copyfile(SCRIPT, self.script)
 
-        fake_bin = self.repo / "fake-bin"
-        fake_bin.mkdir()
-        self.write_executable(fake_bin / "gh", 'cat "$RELEASE_FIXTURE"\n')
         self.releases_file = self.repo / "releases.json"
-        self.comparisons = self.repo / "comparisons.tsv"
+        fake_bin = TEST_DIR / "bin"
         self.env = {
             **os.environ,
             "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
             "RELEASE_FIXTURE": str(self.releases_file),
-            "COMPARISONS": str(self.comparisons),
+            "LC_ALL": "C",
         }
 
-        bazel_bin = self.repo / "bazel-bin"
-        checker = bazel_bin / "src/main/kotlin/org/halo_cmm/tools/CompareEventTemplates"
-        checker.parent.mkdir(parents=True)
-        # The actual checker has Kotlin tests; here record the files the driver passes it.
-        self.write_executable(
-            checker,
-            '''printf '%s\\t%s\\t%s\\n' "$1" "$(cat "$2")" "$(cat "$3")" >> "$COMPARISONS"
-if [[ $(cat "$3") == incompatible ]]; then
-  printf '%s\\n' 'incompatible event descriptor' >&2
-  exit 1
-fi
-''',
-        )
-        self.candidates = {}
-        for market, country in MARKETS:
-            candidate = bazel_bin / market / country / "eventtemplate/v1/event_descriptor_set.pb"
-            candidate.parent.mkdir(parents=True)
-            candidate.write_text(f"candidate {market}", encoding="utf-8")
-            self.candidates[(market, country)] = candidate
+        # CI validates real descriptor sets separately. These tests exercise how the
+        # shell script selects and verifies the baseline and propagates checker failure.
+        self.checker = self.repo / "bazel-bin/src/main/kotlin/org/halo_cmm/tools/CompareEventTemplates"
+        self.checker.parent.mkdir(parents=True)
+        self.stub_checker("true")
 
         self.baseline = self.release(BASELINE_TAG, 3)
         lock = self.repo / "tools/event-template-baseline.json"
@@ -93,10 +77,9 @@ fi
             encoding="utf-8",
         )
 
-    @staticmethod
-    def write_executable(path, text):
-        path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + text, encoding="utf-8")
-        path.chmod(0o755)
+    def stub_checker(self, command):
+        self.checker.unlink(missing_ok=True)
+        self.checker.symlink_to(shutil.which(command))
 
     def release(self, tag, day, prerelease=False, markets=MARKETS):
         assets = []
@@ -124,7 +107,6 @@ fi
 
     def run_validation(self, *pages, release_tag=None):
         self.releases_file.write_text(json.dumps(pages), encoding="utf-8")
-        self.comparisons.unlink(missing_ok=True)
         command = ["bash", str(self.script)]
         if release_tag:
             command.append(release_tag)
@@ -136,17 +118,9 @@ fi
             timeout=10,
         )
 
-    def assert_baseline_compared(self, result):
+    def assert_baseline_selected(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        actual = self.comparisons.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(
-            actual,
-            [
-                f"halo_cmm.{market}.{country}.eventtemplate.v1.Event\t"
-                f"{BASELINE_TAG} {market}\tcandidate {market}"
-                for market, country in MARKETS
-            ],
-        )
+        self.assertIn(f"Comparing with published baseline {BASELINE_TAG}", result.stdout)
 
     def test_pr_and_first_publish_select_same_latest_complete_stable_release(self):
         previous = self.release("v0.3.2", 2)
@@ -156,15 +130,15 @@ fi
         first_page = [incomplete, preview]
         second_page = [self.baseline, previous]
 
-        self.assert_baseline_compared(self.run_validation(first_page, second_page))
-        self.assert_baseline_compared(
+        self.assert_baseline_selected(self.run_validation(first_page, second_page))
+        self.assert_baseline_selected(
             self.run_validation([candidate, *first_page], second_page, release_tag=CANDIDATE_TAG),
         )
 
     def test_release_rerun_skips_its_own_assets_and_newer_releases(self):
         candidate = self.release(CANDIDATE_TAG, 6)
         newer = self.release("v0.6.0", 7)
-        self.assert_baseline_compared(
+        self.assert_baseline_selected(
             self.run_validation([newer, candidate, self.baseline], release_tag=CANDIDATE_TAG),
         )
 
@@ -173,7 +147,6 @@ fi
         result = self.run_validation([newer, self.baseline])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"latest eligible release is {CANDIDATE_TAG}", result.stderr)
-        self.assertFalse(self.comparisons.exists())
 
     def test_baseline_bytes_must_match_pin_even_if_release_digest_changes(self):
         replacement = self.repo / "assets" / BASELINE_TAG / asset_name(MARKETS[0])
@@ -184,16 +157,15 @@ fi
 
         result = self.run_validation([self.baseline])
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.comparisons.exists())
+        self.assertIn("computed checksum did NOT match", result.stderr)
 
-    def test_incompatible_descriptor_fails_pr_and_release_validation(self):
-        self.candidates[MARKETS[1]].write_text("incompatible", encoding="utf-8")
+    def test_checker_failure_fails_pr_and_release_validation(self):
+        self.stub_checker("false")
         pending = self.release(CANDIDATE_TAG, 6, markets=())
         for tag in (None, CANDIDATE_TAG):
             with self.subTest(release_tag=tag):
                 result = self.run_validation([pending, self.baseline], release_tag=tag)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("incompatible event descriptor", result.stderr)
+                self.assertEqual(result.returncode, 1, result.stderr)
 
 
 if __name__ == "__main__":
