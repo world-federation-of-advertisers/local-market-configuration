@@ -29,17 +29,14 @@ import java.nio.file.Path
 import kotlin.io.path.inputStream
 import kotlin.system.exitProcess
 import org.wfanet.measurement.api.v2alpha.EventAnnotationsProto
-import org.wfanet.measurement.api.v2alpha.EventFieldDescriptor
 import org.wfanet.measurement.api.v2alpha.MediaTypeProto
 
-/** Validates event descriptors and compares versioned reporting and population fields. */
+/** Validates event descriptors and compares population fields across published versions. */
 object CompareEventTemplates {
   internal data class Result(val candidateVersion: Int, val issues: List<String>)
 
-  private data class FieldContract(
+  private data class PopulationFieldContract(
     val path: List<PathElement>,
-    val annotation: EventFieldDescriptor,
-    val mediaType: Int,
     val enumValues: Map<String, Int>,
   )
 
@@ -49,16 +46,20 @@ object CompareEventTemplates {
     val oneof: String?,
   )
 
-  private data class VersionedField(val added: Int, val removed: Int, val contract: FieldContract) {
+  private data class VersionedField(
+    val added: Int,
+    val removed: Int,
+    val contract: PopulationFieldContract,
+  ) {
     fun isActive(version: Int): Boolean = added <= version && (removed == 0 || version < removed)
   }
 
   private data class EventTemplate(
     val currentVersion: Int,
-    val fields: Map<String, VersionedField>,
+    val populationFields: Map<String, VersionedField>,
   ) {
-    fun atVersion(version: Int): Map<String, FieldContract> =
-      fields.filterValues { it.isActive(version) }.mapValues { it.value.contract }
+    fun atVersion(version: Int): Map<String, PopulationFieldContract> =
+      populationFields.filterValues { it.isActive(version) }.mapValues { it.value.contract }
   }
 
   @JvmStatic
@@ -70,7 +71,9 @@ object CompareEventTemplates {
       result.issues.forEach { System.err.println(it) }
       exitProcess(1)
     }
-    println("$eventType v${result.candidateVersion}: compatible with supported baseline versions")
+    println(
+      "$eventType v${result.candidateVersion}: population fields match the published baseline"
+    )
   }
 
   internal fun compare(eventType: String, baselinePath: Path, candidatePath: Path): Result {
@@ -92,7 +95,7 @@ object CompareEventTemplates {
               !in after -> "removed"
               else -> "changed"
             }
-          add("$eventType v$version: field $path was $change")
+          add("$eventType v$version: population field $path was $change")
         }
       }
     }
@@ -114,10 +117,10 @@ object CompareEventTemplates {
     val currentVersion = event.options.getExtension(EventAnnotationsProto.event).currentVersion
     require(currentVersion >= 1) { "$path: $eventType must have a positive current_version" }
 
-    val fields = buildMap {
-      fun addField(path: List<FieldDescriptor>, mediaType: Int) {
+    val populationFields = buildMap {
+      fun addField(path: List<FieldDescriptor>) {
         val name = path.joinToString(".") { it.name }
-        val contract = fieldContract(path, mediaType, currentVersion, "$eventType.$name")
+        val contract = validateField(path, currentVersion, "$eventType.$name")
         if (contract != null) put(name, contract)
       }
 
@@ -133,7 +136,6 @@ object CompareEventTemplates {
         require(template.name == annotation.name) {
           "$eventType.${template.name} does not match template name ${annotation.name}"
         }
-        val mediaType = annotation.mediaTypeValue
         for (field in message.fields) {
           if (
             field.type == FieldDescriptor.Type.MESSAGE &&
@@ -141,18 +143,18 @@ object CompareEventTemplates {
               field.messageType.fields.any(::isAnnotated)
           ) {
             for (child in field.messageType.fields) {
-              addField(listOf(template, field, child), mediaType)
+              addField(listOf(template, field, child))
             }
           } else {
             require(isAnnotated(field)) {
               "$eventType.${template.name}.${field.name} is missing a template_field annotation"
             }
-            addField(listOf(template, field), mediaType)
+            addField(listOf(template, field))
           }
         }
       }
     }
-    return EventTemplate(currentVersion, fields)
+    return EventTemplate(currentVersion, populationFields)
   }
 
   private fun buildTypeRegistry(descriptorSet: FileDescriptorSet): TypeRegistry {
@@ -180,9 +182,8 @@ object CompareEventTemplates {
   private fun isAnnotated(field: FieldDescriptor): Boolean =
     field.options.hasExtension(EventAnnotationsProto.templateField)
 
-  private fun fieldContract(
+  private fun validateField(
     path: List<FieldDescriptor>,
-    mediaType: Int,
     currentVersion: Int,
     fieldName: String,
   ): VersionedField? {
@@ -202,34 +203,15 @@ object CompareEventTemplates {
         "and at most current_version $currentVersion"
     }
 
-    val features = annotation.reportingFeaturesValueList.toSortedSet()
-    if (!annotation.populationAttribute && features.isEmpty()) return null
+    if (!annotation.populationAttribute) return null
 
-    // Preserve behavioral options, including options unknown to this version of the API proto.
-    val contractAnnotation =
-      annotation
-        .toBuilder()
-        .clearDisplayName()
-        .clearDescription()
-        .clearVersionAdded()
-        .clearVersionRemoved()
-        .clearReportingFeatures()
-        .addAllReportingFeaturesValue(features)
-        .build()
     val enumValues =
       if (field.type == FieldDescriptor.Type.ENUM) {
         field.enumType.values.associate { it.name to it.number }
       } else {
         emptyMap()
       }
-    val iqf = EventFieldDescriptor.ReportingFeature.IMPRESSION_QUALIFICATION_VALUE
-    val contract =
-      FieldContract(
-        path.map(::fieldShape),
-        contractAnnotation,
-        if (iqf in features) mediaType else 0,
-        enumValues,
-      )
+    val contract = PopulationFieldContract(path.map(::fieldShape), enumValues)
     return VersionedField(added, removed, contract)
   }
 

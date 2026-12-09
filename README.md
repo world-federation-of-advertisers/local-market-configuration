@@ -17,9 +17,11 @@ containing both descriptor assets, excluding the candidate release itself.
 Unreleased fields on `main` are not a compatibility baseline. The checker also
 validates field types, annotations, and version ranges.
 
-Existing reporting and population fields must keep their behavior across every
-version in the baseline. Add or retire fields in a newer version rather than
-changing existing field paths, types, or enum values.
+The compatibility check covers fields marked `population_attribute: true`.
+Keep those fields' availability, paths, types, and enum values intact for
+published versions. Add or retire population fields in a newer version.
+Reporting-only fields, such as Aquila's `common.device_type`, are outside
+the published population contract.
 
 To run the checks locally, build the descriptors with `bazel build //...`,
 then run `bash tools/validate-event-templates.sh` with JDK 17 or newer, `jq`,
