@@ -48,12 +48,6 @@ jobs:
           //origin/uk/eventtemplate/v1:event_descriptor_set
           //src/main/kotlin/org/halo_cmm/tools:CompareEventTemplates
 
-      - name: Set up Java for event template validation
-        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
-        with:
-          distribution: temurin
-          java-version: '17'
-
       - name: Validate event templates
         env:
           GH_TOKEN: ${{ github.token }}

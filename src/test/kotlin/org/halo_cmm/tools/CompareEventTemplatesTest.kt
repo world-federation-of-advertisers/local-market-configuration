@@ -182,6 +182,62 @@ class CompareEventTemplatesTest {
     assertEquals("$EVENT_TYPE current_version decreased from 4 to 3", exception.message)
   }
 
+  @Test
+  fun `event field must match the annotated template name`() {
+    val baseline = descriptor(currentVersion = 4)
+    val candidate = descriptor(currentVersion = 4, templateName = "other")
+
+    val exception =
+      assertThrows(IllegalArgumentException::class.java) {
+        CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+      }
+    assertEquals("$EVENT_TYPE.common does not match template name other", exception.message)
+  }
+
+  @Test
+  fun `ordinary template fields must be annotated`() {
+    val baseline = descriptor(currentVersion = 4)
+    val candidate = descriptor(currentVersion = 4) { clearOptions() }
+
+    val exception =
+      assertThrows(IllegalArgumentException::class.java) {
+        CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+      }
+    assertEquals(
+      "$EVENT_TYPE.common.age_group is missing a template_field annotation",
+      exception.message,
+    )
+  }
+
+  @Test
+  fun `annotated template fields must not repeat`() {
+    val baseline = descriptor(currentVersion = 4)
+    val candidate =
+      descriptor(currentVersion = 4) { label = FieldDescriptorProto.Label.LABEL_REPEATED }
+
+    val exception =
+      assertThrows(IllegalArgumentException::class.java) {
+        CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+      }
+    assertEquals("$EVENT_TYPE.common.age_group must not be repeated", exception.message)
+  }
+
+  @Test
+  fun `annotated template fields must use a supported type`() {
+    val baseline = descriptor(currentVersion = 4)
+    val candidate =
+      descriptor(currentVersion = 4) {
+        type = FieldDescriptorProto.Type.TYPE_BYTES
+        clearTypeName()
+      }
+
+    val exception =
+      assertThrows(IllegalArgumentException::class.java) {
+        CompareEventTemplates.compare(EVENT_TYPE, baseline, candidate)
+      }
+    assertEquals("$EVENT_TYPE.common.age_group has unsupported type bytes", exception.message)
+  }
+
   private fun descriptor(
     currentVersion: Int,
     ageRemoved: Int = 0,
@@ -189,6 +245,8 @@ class CompareEventTemplatesTest {
     parentalStatusAdded: Int? = null,
     commonType: String = "Common",
     sharedOneof: Boolean = false,
+    templateName: String = "common",
+    customizeAgeGroup: FieldDescriptorProto.Builder.() -> Unit = {},
   ): Path {
     val ageGroup =
       EnumDescriptorProto.newBuilder()
@@ -206,7 +264,7 @@ class CompareEventTemplatesTest {
           MessageOptions.newBuilder()
             .setExtension(
               EventAnnotationsProto.eventTemplate,
-              EventTemplateDescriptor.newBuilder().setName("common").build(),
+              EventTemplateDescriptor.newBuilder().setName(templateName).build(),
             )
         )
         if (sharedOneof) addOneofDecl(OneofDescriptorProto.newBuilder().setName("demographics"))
@@ -218,6 +276,7 @@ class CompareEventTemplatesTest {
             .setTypeName(".test.AgeGroup")
             .setOptions(populationFieldOptions(2, ageRemoved))
             .apply { if (sharedOneof) oneofIndex = 0 }
+            .apply(customizeAgeGroup)
         )
         if (parentalStatusAdded != null) {
           addField(

@@ -21,7 +21,9 @@ import com.google.protobuf.DescriptorProtos.FieldDescriptorProto
 import com.google.protobuf.DescriptorProtos.FileDescriptorSet
 import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.Descriptors.FileDescriptor
+import com.google.protobuf.Duration
 import com.google.protobuf.ExtensionRegistry
+import com.google.protobuf.Timestamp
 import com.google.protobuf.TypeRegistry
 import java.nio.file.Path
 import kotlin.io.path.inputStream
@@ -30,7 +32,7 @@ import org.wfanet.measurement.api.v2alpha.EventAnnotationsProto
 import org.wfanet.measurement.api.v2alpha.EventFieldDescriptor
 import org.wfanet.measurement.api.v2alpha.MediaTypeProto
 
-/** Compares the reporting and population fields exposed by supported event template versions. */
+/** Validates event descriptors and compares versioned reporting and population fields. */
 object CompareEventTemplates {
   internal data class Result(val candidateVersion: Int, val issues: List<String>)
 
@@ -120,9 +122,18 @@ object CompareEventTemplates {
       }
 
       for (template in event.fields) {
+        require(
+          template.type == FieldDescriptor.Type.MESSAGE &&
+            template.messageType.options.hasExtension(EventAnnotationsProto.eventTemplate)
+        ) {
+          "$eventType.${template.name} does not reference an annotated event template"
+        }
         val message = template.messageType
-        val mediaType =
-          message.options.getExtension(EventAnnotationsProto.eventTemplate).mediaTypeValue
+        val annotation = message.options.getExtension(EventAnnotationsProto.eventTemplate)
+        require(template.name == annotation.name) {
+          "$eventType.${template.name} does not match template name ${annotation.name}"
+        }
+        val mediaType = annotation.mediaTypeValue
         for (field in message.fields) {
           if (
             field.type == FieldDescriptor.Type.MESSAGE &&
@@ -133,6 +144,9 @@ object CompareEventTemplates {
               addField(listOf(template, field, child), mediaType)
             }
           } else {
+            require(isAnnotated(field)) {
+              "$eventType.${template.name}.${field.name} is missing a template_field annotation"
+            }
             addField(listOf(template, field), mediaType)
           }
         }
@@ -146,6 +160,8 @@ object CompareEventTemplates {
     val descriptors =
       listOf(
           DescriptorProtos.getDescriptor(),
+          Duration.getDescriptor().file,
+          Timestamp.getDescriptor().file,
           EventAnnotationsProto.getDescriptor(),
           MediaTypeProto.getDescriptor(),
         )
@@ -172,6 +188,7 @@ object CompareEventTemplates {
   ): VersionedField? {
     val field = path.last()
     if (!isAnnotated(field)) return null
+    validateFieldShape(field, fieldName)
     val annotation = field.options.getExtension(EventAnnotationsProto.templateField)
     val added = annotation.versionAdded
     val removed = annotation.versionRemoved
@@ -215,6 +232,35 @@ object CompareEventTemplates {
       )
     return VersionedField(added, removed, contract)
   }
+
+  private fun validateFieldShape(field: FieldDescriptor, fieldName: String) {
+    require(!field.isRepeated) { "$fieldName must not be repeated" }
+    val supportedType =
+      if (field.type == FieldDescriptor.Type.MESSAGE) {
+        val messageName = field.messageType.fullName
+        messageName == Duration.getDescriptor().fullName ||
+          messageName == Timestamp.getDescriptor().fullName
+      } else {
+        field.type in SUPPORTED_SCALAR_TYPES
+      }
+    require(supportedType) {
+      val typeName =
+        if (field.type == FieldDescriptor.Type.MESSAGE) field.messageType.fullName
+        else field.type.name.lowercase()
+      "$fieldName has unsupported type $typeName"
+    }
+  }
+
+  private val SUPPORTED_SCALAR_TYPES =
+    setOf(
+      FieldDescriptor.Type.STRING,
+      FieldDescriptor.Type.BOOL,
+      FieldDescriptor.Type.ENUM,
+      FieldDescriptor.Type.DOUBLE,
+      FieldDescriptor.Type.FLOAT,
+      FieldDescriptor.Type.INT32,
+      FieldDescriptor.Type.INT64,
+    )
 
   private fun fieldShape(field: FieldDescriptor): PathElement =
     PathElement(

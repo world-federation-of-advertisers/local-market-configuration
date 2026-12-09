@@ -16,8 +16,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-readonly downloads="https://github.com/world-federation-of-advertisers"
-readonly validator_release=v0.5.53
 readonly release_tag="${1:-}"
 readonly baseline_lock=tools/event-template-baseline.json
 readonly aquila_asset=aquila_us_event_descriptor_set.pb
@@ -60,10 +58,6 @@ if [[ "$pinned_tag" != "$baseline_tag" ]]; then
 fi
 printf 'Comparing with published baseline %s\n' "$baseline_tag"
 
-readonly validator="$tmp/EventTemplateValidator_deploy.jar"
-download "$downloads/cross-media-measurement/releases/download/$validator_release/EventTemplateValidator_deploy.jar" \
-  "$validator" d3edf025ff501e4afcd0775ec994dcedfedd9a7e44a4249e1b1fe5c7445f35e2
-
 validate_market() {
   local event_type="$1" candidate="$2" asset="$3"
   local url sha256
@@ -79,7 +73,6 @@ validate_market() {
     end
   ' "$baseline_lock")"
   download "$url" "$tmp/$asset" "$sha256"
-  java -jar "$validator" --event-proto="$event_type" --descriptor-set="$candidate"
   bazel-bin/src/main/kotlin/org/halo_cmm/tools/CompareEventTemplates \
     "$event_type" "$tmp/$asset" "$candidate"
 }
