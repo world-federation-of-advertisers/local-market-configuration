@@ -10,12 +10,12 @@ See
 
 ### Event template changes
 
-Pull request and release checks use this repository's compatibility checker to
-validate the built event descriptors. The checker verifies the template and
-field annotations, supported field types, and the versions that add or retire
-fields. It compares the descriptors with the latest eligible stable release
-containing both descriptor assets; the release workflow uses an earlier release
-as its baseline.
+Pull request CI validates the descriptors from GitHub's proposed merge into
+`main`. The release workflow validates the tagged revision before attaching
+its descriptors. Both compare against the latest eligible stable release
+containing both descriptor assets, excluding the candidate release itself.
+Unreleased fields on `main` are not a compatibility baseline. The checker also
+validates field types, annotations, and version ranges.
 
 Existing reporting and population fields must keep their behavior across every
 version in the baseline. Add or retire fields in a newer version rather than

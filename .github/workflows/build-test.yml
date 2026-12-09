@@ -31,8 +31,12 @@ jobs:
     name: Build and test
     runs-on: ubuntu-22.04
     steps:
+      # For pull_request events, the default checkout builds the PR merged into main.
       - name: Check out revision
         uses: actions/checkout@v4
+
+      - name: Test release baseline selection
+        run: python3 tools/test_validate_event_templates.py -v
 
       - name: Write ~/.bazelrc
         run: |
